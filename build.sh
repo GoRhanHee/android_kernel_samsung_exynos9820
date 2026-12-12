@@ -17,9 +17,18 @@ if [ "${MODE}" == 'ksun' ]; then
 typedef long (*syscall_fn_t)(const struct pt_regs *);' \
         "${ANDROID_BUILD_TOP}/drivers/kernelsu/hook/syscall_hook.h"
 
-    # MODULE_IMPORT_NS is not available in kernels older than 6.13.
-    find "${ANDROID_BUILD_TOP}/drivers/kernelsu" -name '*.c' -exec \
-        sed -i '/MODULE_IMPORT_NS/d' {} +
+    # MODULE_IMPORT_NS is only available in kernels 6.13 and newer.
+    # Remove calls and no-op compatibility macros from KernelSU's C sources
+    # and headers before compilation on this 4.14 kernel.
+    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
+        \( -name '*.c' -o -name '*.h' \) -exec \
+        sed -i -E '/^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(/d' {} +
+
+    if grep -R -n -E '^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
+        echo "ERROR: MODULE_IMPORT_NS compatibility patch was incomplete" >&2
+        exit 1
+    fi
 
 fi
 
