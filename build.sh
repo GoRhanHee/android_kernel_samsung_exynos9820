@@ -8,9 +8,19 @@ export AIK_DIR=${ANDROID_BUILD_TOP}/prebuilts/AIK
 export OUT_DIR=${ANDROID_BUILD_TOP}/out
 
 # Import KernelSU-Next driver
-# Import KernelSU-Next driver
 if [ "${MODE}" == 'ksun' ]; then
-    curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/master/kernel/setup.sh" | bash -s master
+    curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/master/kernel/setup.sh" | bash -s 4098c39088c9ca3720db97af2611ccc3d6a8800c
+
+    # Kernel 4.14 is arm64; KernelSU master's shared header does not currently
+    # define syscall_fn_t for this architecture.
+    sed -i '/typedef sys_call_ptr_t syscall_fn_t;/a#elif defined(__aarch64__)\
+typedef long (*syscall_fn_t)(const struct pt_regs *);' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu/hook/syscall_hook.h"
+
+    # MODULE_IMPORT_NS is not available in kernels older than 6.13.
+    find "${ANDROID_BUILD_TOP}/drivers/kernelsu" -name '*.c' -exec \
+        sed -i '/MODULE_IMPORT_NS/d' {} +
+
 fi
 
 # Define specific variables
