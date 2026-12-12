@@ -27,7 +27,11 @@ jobs:
           libncurses5-dev libncurses-dev cpio zip unzip \
           python3 curl rsync kmod libelf-dev \
           lz4 tar openssl python3-pip \
-          gcc clang
+          gcc clang libtinfo6
+        TINFO6=$(ldconfig -p | awk '/libtinfo\.so\.6/{print $NF; exit}')
+        test -n "$TINFO6"
+        sudo ln -sfn "$TINFO6" /lib/x86_64-linux-gnu/libtinfo.so.5
+        sudo ldconfig
 
     - name: Setting permission
       run: |    
