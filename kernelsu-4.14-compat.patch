@@ -1,0 +1,344 @@
+diff --git a/drivers/kernelsu/hook/lsm_hook.c b/drivers/kernelsu/hook/lsm_hook.c
+index 4598c6bc..96caea0e 100644
+--- a/drivers/kernelsu/hook/lsm_hook.c
++++ b/drivers/kernelsu/hook/lsm_hook.c
+@@ -102,7 +102,7 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
+     size_t i;
+ #else
+     unsigned long heads_addr;
+-    struct hlist_head *head;
++    struct list_head *head;
+     struct security_hook_list *selected_entry = NULL;
+     void **selected_slot = NULL;
+     void *selected_origin = NULL;
+@@ -288,13 +288,13 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
+         pr_warn("lookup head size failed");
+     }
+
+-    head = (struct hlist_head *)heads_addr;
+-    struct hlist_head *head_end = (struct hlist_head *)(heads_addr + heads_size);
++    head = (struct list_head *)heads_addr;
++    struct list_head *head_end = (struct list_head *)(heads_addr + heads_size);
+     pr_info("heads_addr 0x%lx head_offset 0x%lx heads_size %ld hook_offset 0x%lx\n", (unsigned long)heads_addr,
+             hook->head_offset, heads_size, hook->hook_offset);
+
+     for (; head < head_end; head++) {
+-        hlist_for_each_entry (entry, head, list) {
++        list_for_each_entry (entry, head, list) {
+             void **slot = (void **)((char *)entry + hook->hook_offset);
+             void *current_origin = READ_ONCE(*slot);
+             int j;
+@@ -320,13 +320,13 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
+         if (selected_entry) {
+             if (hook->offset) {
+                 head += hook->offset;
+-                if (head < (struct hlist_head *)heads_addr || head >= head_end) {
++                if (head < (struct list_head *)heads_addr || head >= head_end) {
+                     pr_err("invalid offset\n");
+                     ret = -EINVAL;
+                     goto out_unlock;
+                 }
+                 // just check if already hooked
+-                hlist_for_each_entry (entry, head, list) {
++                list_for_each_entry (entry, head, list) {
+                     void **slot = (void **)((char *)entry + hook->hook_offset);
+                     void *current_origin = READ_ONCE(*slot);
+                     if (current_origin == hook->replacement) {
+@@ -334,18 +334,18 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
+                         goto out_unlock;
+                     }
+                 }
+-                if (head->first) {
+-                    selected_entry = hlist_entry(head->first, struct security_hook_list, list);
++                if (!list_empty(head)) {
++                    selected_entry = list_first_entry(head, struct security_hook_list, list);
+                     selected_slot = (void **)((char *)selected_entry + hook->hook_offset);
+                     selected_origin = *selected_slot;
+                 } else {
+                     selected_entry = &hook->list;
+                     hook->list.head = head;
+-                    hook->list.list.next = NULL;
+-                    hook->list.list.pprev = &head->first;
++                    INIT_LIST_HEAD(&hook->list.list);
+                     hook->list.lsm = "ksu";
++                    list_add_rcu(&hook->list.list, head);
+                     *(void **)((char *)selected_entry + hook->hook_offset) = hook->replacement;
+-                    selected_slot = (void **)&head->first;
++                    selected_slot = (void **)((char *)selected_entry + hook->hook_offset);
+                     selected_origin = NULL;
+                 }
+             }
+@@ -369,8 +369,8 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
+         pr_info("patch func addr\n");
+         ret = ksu_lsm_hook_patch_slot(selected_slot, hook->replacement);
+     } else {
+-        pr_info("patch head->first\n");
+-        ret = ksu_lsm_hook_patch_slot(selected_slot, &hook->list);
++        pr_info("patch func addr\n");
++        ret = ksu_lsm_hook_patch_slot(selected_slot, hook->replacement);
+     }
+
+     if (ret) {
+@@ -411,8 +411,9 @@ void ksu_lsm_unhook(struct ksu_lsm_hook *hook)
+     slot = (void **)((char *)hook->entry + hook->hook_offset);
+ #else
+     if (hook->entry == &hook->list) {
+-        slot = (void **)&hook->list.head->first;
+-        pr_info("unhook patch head->first\n");
++        slot = (void **)((char *)hook->entry + hook->hook_offset);
++        list_del_rcu(&hook->list.list);
++        pr_info("unhook remove synthetic hook\n");
+     } else {
+         slot = (void **)((char *)hook->entry + hook->hook_offset);
+         pr_info("unhook patch slot\n");
+diff --git a/drivers/kernelsu/infra/event_queue.c b/drivers/kernelsu/infra/event_queue.c
+index 7d322d75..6b6f8a6c 100644
+--- a/drivers/kernelsu/infra/event_queue.c
++++ b/drivers/kernelsu/infra/event_queue.c
+@@ -3,6 +3,7 @@
+ #include <linux/mutex.h>
+ #include <linux/overflow.h>
+ #include <linux/poll.h>
++#include <uapi/linux/eventpoll.h>
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
+ #include <linux/string.h>
+diff --git a/drivers/kernelsu/infra/event_queue.h b/drivers/kernelsu/infra/event_queue.h
+index b12f8c3e..7b483eac 100644
+--- a/drivers/kernelsu/infra/event_queue.h
++++ b/drivers/kernelsu/infra/event_queue.h
+@@ -9,6 +9,12 @@
+ #include <linux/spinlock.h>
+ #include <linux/types.h>
+ #include <linux/wait.h>
++#include <linux/version.h>
++#include <uapi/linux/eventpoll.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 18, 0)
++typedef unsigned int __poll_t;
++#endif
+
+ #define KSU_EVENT_RECORD_FLAG_INTERNAL (1U << 0)
+ #define KSU_EVENT_QUEUE_TYPE_DROPPED ((__u16)0xFFFF)
+diff --git a/drivers/kernelsu/infra/file_wrapper.c b/drivers/kernelsu/infra/file_wrapper.c
+index 6434b21b..604ca6a1 100644
+--- a/drivers/kernelsu/infra/file_wrapper.c
++++ b/drivers/kernelsu/infra/file_wrapper.c
+@@ -99,6 +99,7 @@ static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, un
+     return orig->f_op->iopoll(kiocb, icb, v);
+ }
+ #else
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0)
+ static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
+ {
+     struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
+@@ -107,6 +108,7 @@ static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
+     return orig->f_op->iopoll(kiocb, spin);
+ }
+ #endif
++#endif
+
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
+ static int ksu_wrapper_iterate(struct file *fp, struct dir_context *dc)
+@@ -124,7 +126,11 @@ static int ksu_wrapper_iterate_shared(struct file *fp, struct dir_context *dc)
+     return orig->f_op->iterate_shared(orig, dc);
+ }
+
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)
+ static __poll_t ksu_wrapper_poll(struct file *fp, struct poll_table_struct *pts)
++#else
++static unsigned int ksu_wrapper_poll(struct file *fp, struct poll_table_struct *pts)
++#endif
+ {
+     struct ksu_file_wrapper *data = fp->private_data;
+     struct file *orig = data->orig;
+@@ -313,6 +319,7 @@ static ssize_t ksu_wrapper_copy_file_range(struct file *file_in, loff_t pos_in,
+ // https://cs.android.com/android/kernel/superproject/+/common-android-mainline:common/fs/remap_range.c;l=403-404;drc=398da7defe218d3e51b0f3bdff75147e28125b60
+ // REMAP_FILE_DEDUP: use file_out
+ // https://cs.android.com/android/kernel/superproject/+/common-android-mainline:common/fs/remap_range.c;l=483-484;drc=398da7defe218d3e51b0f3bdff75147e28125b60
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0)
+ static loff_t ksu_wrapper_remap_file_range(struct file *file_in, loff_t pos_in, struct file *file_out, loff_t pos_out,
+                                            loff_t len, unsigned int remap_flags)
+ {
+@@ -326,7 +333,9 @@ static loff_t ksu_wrapper_remap_file_range(struct file *file_in, loff_t pos_in,
+         return orig->f_op->remap_file_range(orig, pos_in, file_out, pos_out, len, remap_flags);
+     }
+ }
++#endif
+
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
+ static int ksu_wrapper_fadvise(struct file *fp, loff_t off1, loff_t off2, int flags)
+ {
+     struct ksu_file_wrapper *data = fp->private_data;
+@@ -336,6 +345,7 @@ static int ksu_wrapper_fadvise(struct file *fp, loff_t off1, loff_t off2, int fl
+     }
+     return -EINVAL;
+ }
++#endif
+
+ static atomic_t ksu_wrapper_dentry_count = ATOMIC_INIT(0);
+ static DECLARE_WAIT_QUEUE_HEAD(ksu_wrapper_dentry_wq);
+@@ -374,7 +384,9 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
+     p->ops.write = fp->f_op->write ? ksu_wrapper_write : NULL;
+     p->ops.read_iter = fp->f_op->read_iter ? ksu_wrapper_read_iter : NULL;
+     p->ops.write_iter = fp->f_op->write_iter ? ksu_wrapper_write_iter : NULL;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0)
+     p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;
++#endif
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
+     p->ops.iterate = fp->f_op->iterate ? ksu_wrapper_iterate : NULL;
+ #endif
+@@ -385,7 +397,7 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
+     p->ops.mmap = fp->f_op->mmap ? ksu_wrapper_mmap : NULL;
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+     p->ops.fop_flags = fp->f_op->fop_flags;
+-#else
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+     p->ops.mmap_supported_flags = fp->f_op->mmap_supported_flags;
+ #endif
+     p->ops.flush = fp->f_op->flush ? ksu_wrapper_flush : NULL;
+@@ -404,9 +416,13 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
+     p->ops.setlease = fp->f_op->setlease ? ksu_wrapper_setlease : NULL;
+     p->ops.fallocate = fp->f_op->fallocate ? ksu_wrapper_fallocate : NULL;
+     p->ops.show_fdinfo = fp->f_op->show_fdinfo ? ksu_wrapper_show_fdinfo : NULL;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0)
+     p->ops.copy_file_range = fp->f_op->copy_file_range ? ksu_wrapper_copy_file_range : NULL;
+     p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;
++#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
+     p->ops.fadvise = fp->f_op->fadvise ? ksu_wrapper_fadvise : NULL;
++#endif
+
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+     p->ops.splice_eof = fp->f_op->splice_eof ? ksu_wrapper_splice_eof : NULL;
+diff --git a/drivers/kernelsu/infra/seccomp_cache.c b/drivers/kernelsu/infra/seccomp_cache.c
+index a9d2b634..aa68132e 100644
+--- a/drivers/kernelsu/infra/seccomp_cache.c
++++ b/drivers/kernelsu/infra/seccomp_cache.c
+@@ -5,9 +5,14 @@
+ #include <linux/uaccess.h>
+ #include <linux/filter.h>
+ #include <linux/seccomp.h>
++#include <asm/unistd.h>
+ #include "klog.h" // IWYU pragma: keep
+ #include "infra/seccomp_cache.h"
+
++#ifndef SECCOMP_ARCH_NATIVE_NR
++#define SECCOMP_ARCH_NATIVE_NR __NR_syscalls
++#endif
++
+ struct action_cache {
+     DECLARE_BITMAP(allow_native, SECCOMP_ARCH_NATIVE_NR);
+ #ifdef SECCOMP_ARCH_COMPAT
+diff --git a/drivers/kernelsu/infra/su_mount_ns.c b/drivers/kernelsu/infra/su_mount_ns.c
+index 5f6551bc..13f4a12e 100644
+--- a/drivers/kernelsu/infra/su_mount_ns.c
++++ b/drivers/kernelsu/infra/su_mount_ns.c
+@@ -13,7 +13,7 @@
+ #include <linux/syscalls.h>
+ #include <linux/task_work.h>
+ #include <linux/version.h>
+-#include <uapi/linux/mount.h>
++#include <linux/mount.h>
+
+ #include "arch.h"
+ #include "klog.h" // IWYU pragma: keep
+diff --git a/drivers/kernelsu/manager/pkg_observer.c b/drivers/kernelsu/manager/pkg_observer.c
+index f3e77307..4dc2a242 100644
+--- a/drivers/kernelsu/manager/pkg_observer.c
++++ b/drivers/kernelsu/manager/pkg_observer.c
+@@ -45,7 +45,7 @@ static void ksu_defer_track_throne(void)
+         cb = kzalloc(sizeof(*cb), GFP_KERNEL);
+         if (cb) {
+             cb->func = ksu_track_throne_tw_func;
+-            if (!task_work_add(current, cb, TWA_RESUME))
++            if (!task_work_add(current, cb, true))
+                 return;
+             kfree(cb);
+         }
+@@ -54,14 +54,16 @@ static void ksu_defer_track_throne(void)
+     track_throne(false);
+ }
+
+-static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,
+-                                  const struct qstr *file_name, u32 cookie)
++static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode, struct fsnotify_mark *inode_mark,
++                            struct fsnotify_mark *vfsmount_mark, u32 mask, const void *data, int data_type,
++                            const unsigned char *file_name, u32 cookie,
++                            struct fsnotify_iter_info *iter_info)
+ {
+     if (!file_name)
+         return 0;
+     if (mask & FS_ISDIR)
+         return 0;
+-    if (file_name->len == 13 && !memcmp(file_name->name, "packages.list", 13)) {
++    if (strlen((const char *)file_name) == 13 && !memcmp(file_name, "packages.list", 13)) {
+         pr_info("packages.list detected: %d\n", mask);
+         ksu_defer_track_throne();
+     }
+@@ -74,7 +76,7 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
+ }
+
+ static const struct fsnotify_ops ksu_ops = {
+-    .handle_inode_event = ksu_handle_inode_event,
++    .handle_event = ksu_handle_event,
+     .free_mark = ksu_free_mark,
+ };
+
+@@ -89,7 +91,7 @@ static int add_mark_on_inode(struct inode *inode, u32 mask, struct fsnotify_mark
+     fsnotify_init_mark(m, g);
+     m->mask = mask;
+
+-    if (fsnotify_add_inode_mark(m, inode, 0)) {
++    if (fsnotify_add_mark(m, inode, NULL, 0)) {
+         fsnotify_put_mark(m);
+         return -EINVAL;
+     }
+diff --git a/drivers/kernelsu/policy/allowlist.c b/drivers/kernelsu/policy/allowlist.c
+index a82f1f25..8e59490a 100644
+--- a/drivers/kernelsu/policy/allowlist.c
++++ b/drivers/kernelsu/policy/allowlist.c
+@@ -603,11 +603,11 @@ static void migrate_profile(u32 version, struct app_profile *profile)
+         if (profile->allow_su) {
+             domain = profile->rp_config.profile.selinux_domain;
+             if (strncmp(domain, "u:r:su:s0", domain_len) == 0) {
+-                strscpy_pad(domain, KSU_DEFAULT_SELINUX_DOMAIN, domain_len);
++                strlcpy(domain, KSU_DEFAULT_SELINUX_DOMAIN, domain_len);
+                 pr_info("migrated domain of profile: %s\n", profile->key);
+             }
+         }
+-        fallthrough;
++        /* fall through */
+     case 3:
+         if (profile->allow_su) {
+             profile->rp_config.profile.flags = FLAG_KSU_NO_NEW_PRIVS;
+diff --git a/drivers/kernelsu/policy/app_profile.c b/drivers/kernelsu/policy/app_profile.c
+index 46b9aa05..09eabf0c 100644
+--- a/drivers/kernelsu/policy/app_profile.c
++++ b/drivers/kernelsu/policy/app_profile.c
+@@ -91,7 +91,9 @@ static void disable_seccomp(void)
+
+     current->seccomp.mode = 0;
+     current->seccomp.filter = NULL;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+     atomic_set(&current->seccomp.filter_count, 0);
++#endif
+     spin_unlock_irq(&current->sighand->siglock);
+
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+diff --git a/drivers/kernelsu/policy/uid_policy.c b/drivers/kernelsu/policy/uid_policy.c
+index bbbc9605..89d5fe6b 100644
+--- a/drivers/kernelsu/policy/uid_policy.c
++++ b/drivers/kernelsu/policy/uid_policy.c
+@@ -6,6 +6,12 @@
+ #include <linux/limits.h>
+ #include <linux/mm.h>
+ #include <linux/poll.h>
++#include <linux/version.h>
++#include <uapi/linux/eventpoll.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 18, 0)
++typedef unsigned int __poll_t;
++#endif
+ #include <linux/slab.h>
+ #include <linux/uaccess.h>

@@ -11,6 +11,9 @@ export OUT_DIR=${ANDROID_BUILD_TOP}/out
 if [ "${MODE}" == 'ksun' ]; then
     curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/master/kernel/setup.sh" | bash -s 4098c39088c9ca3720db97af2611ccc3d6a8800c
 
+    # KernelSU master targets newer kernels than this Linux 4.14 tree.
+    patch -p1 -d "${ANDROID_BUILD_TOP}" < "${ANDROID_BUILD_TOP}/kernelsu-4.14-compat.patch" || exit 1
+
     # Kernel 4.14 is arm64; KernelSU master's shared header does not currently
     # define syscall_fn_t for this architecture.
     sed -i '/typedef sys_call_ptr_t syscall_fn_t;/a#elif defined(__aarch64__)\
