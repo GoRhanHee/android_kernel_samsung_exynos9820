@@ -39,6 +39,19 @@ typedef long (*syscall_fn_t)(const struct pt_regs *);' \
         exit 1
     fi
 
+    # Linux 4.14 + clang does not accept ratelimited printk macros in these
+    # block scopes. Keep the diagnostics as ordinary printk calls.
+    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
+        \( -name '*.c' -o -name '*.h' \) -exec \
+        sed -i -e 's/pr_info_ratelimited/pr_info/g' \
+               -e 's/pr_warn_ratelimited/pr_warn/g' {} +
+
+    if grep -R -n -E 'pr_(info|warn)_ratelimited' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
+        echo "ERROR: KernelSU ratelimited printk compatibility patch was incomplete" >&2
+        exit 1
+    fi
+
     if grep -R -n -E '^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(' \
         "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
         echo "ERROR: MODULE_IMPORT_NS compatibility patch was incomplete" >&2
