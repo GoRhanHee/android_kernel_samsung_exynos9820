@@ -24,6 +24,18 @@ typedef long (*syscall_fn_t)(const struct pt_regs *);' \
         \( -name '*.c' -o -name '*.h' \) -exec \
         sed -i -E '/^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(/d' {} +
 
+    # linux/pgtable.h is a newer-kernel split header. Kernel 4.14 provides
+    # the page-table declarations through its existing asm/mmu.h headers.
+    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
+        \( -name '*.c' -o -name '*.h' \) -exec \
+        sed -i -E '/^[[:space:]#]*include[[:space:]]*[<"]linux\/pgtable\.h[>"]?[[:space:]]*$/d' {} +
+
+    if grep -R -n -E '^[[:space:]#]*include[[:space:]]*[<"]linux\/pgtable\.h[>"]?' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
+        echo "ERROR: linux/pgtable.h compatibility patch was incomplete" >&2
+        exit 1
+    fi
+
     if grep -R -n -E '^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(' \
         "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
         echo "ERROR: MODULE_IMPORT_NS compatibility patch was incomplete" >&2
