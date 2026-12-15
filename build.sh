@@ -9,7 +9,7 @@ export OUT_DIR=${ANDROID_BUILD_TOP}/out
 
 # Import KernelSU-Next driver
 if [ "${MODE}" == 'ksun' ]; then
-    curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/master/kernel/setup.sh" | bash -s master
+    curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash -s rebase
 
     # KernelSU master targets newer kernels than this Linux 4.14 tree.
     patch -p1 -d "${ANDROID_BUILD_TOP}" < "${ANDROID_BUILD_TOP}/kernelsu-4.14-compat.patch" || exit 1
