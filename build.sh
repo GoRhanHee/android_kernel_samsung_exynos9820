@@ -9,7 +9,55 @@ export OUT_DIR=${ANDROID_BUILD_TOP}/out
 
 # Import KernelSU-Next driver
 if [ "${MODE}" == 'ksun' ]; then
-    curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
+    curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash -s rebase
+
+    # KernelSU master targets newer kernels than this Linux 4.14 tree.
+    patch -p1 -d "${ANDROID_BUILD_TOP}" < "${ANDROID_BUILD_TOP}/kernelsu-4.14-compat.patch" || exit 1
+
+    # Kernel 4.14 is arm64; KernelSU master's shared header does not currently
+    # define syscall_fn_t for this architecture.
+    sed -i '/typedef sys_call_ptr_t syscall_fn_t;/a#elif defined(__aarch64__)\
+typedef long (*syscall_fn_t)(const struct pt_regs *);' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu/hook/syscall_hook.h"
+
+    # MODULE_IMPORT_NS is only available in kernels 6.13 and newer.
+    # Remove calls and no-op compatibility macros from KernelSU's C sources
+    # and headers before compilation on this 4.14 kernel.
+    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
+        \( -name '*.c' -o -name '*.h' \) -exec \
+        sed -i -E '/^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(/d' {} +
+
+    # linux/pgtable.h is a newer-kernel split header. Kernel 4.14 provides
+    # the page-table declarations through its existing asm/mmu.h headers.
+    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
+        \( -name '*.c' -o -name '*.h' \) -exec \
+        sed -i -E '/^[[:space:]#]*include[[:space:]]*[<"]linux\/pgtable\.h[>"]?[[:space:]]*$/d' {} +
+
+    if grep -R -n -E '^[[:space:]#]*include[[:space:]]*[<"]linux\/pgtable\.h[>"]?' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
+        echo "ERROR: linux/pgtable.h compatibility patch was incomplete" >&2
+        exit 1
+    fi
+
+    # Linux 4.14 + clang does not accept ratelimited printk macros in these
+    # block scopes. Keep the diagnostics as ordinary printk calls.
+    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
+        \( -name '*.c' -o -name '*.h' \) -exec \
+        sed -i -e 's/pr_info_ratelimited/pr_info/g' \
+               -e 's/pr_warn_ratelimited/pr_warn/g' {} +
+
+    if grep -R -n -E 'pr_(info|warn)_ratelimited' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
+        echo "ERROR: KernelSU ratelimited printk compatibility patch was incomplete" >&2
+        exit 1
+    fi
+
+    if grep -R -n -E '^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(' \
+        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
+        echo "ERROR: MODULE_IMPORT_NS compatibility patch was incomplete" >&2
+        exit 1
+    fi
+
 fi
 
 # Define specific variables
@@ -40,7 +88,7 @@ beyond2lte)
     TZDEV=new
 ;;
 beyond2lteks)
-    BOARD=SRPRI28E007KU
+    BOARD=SRPRI28C007KU
     SOC=exynos9820
     TZDEV=new
 ;;
@@ -50,12 +98,12 @@ beyondx)
     TZDEV=new
 ;;
 beyondxks)
-    BOARD=SRPRK21D006KU
+    BOARD=SRPRK21D014KU
     SOC=exynos9820
     TZDEV=new
 ;;
 d1)
-    BOARD=SRPSD26B009KU
+    BOARD=SRPSD26A012KU
     SOC=exynos9825
     TZDEV=old
 ;;
@@ -81,6 +129,7 @@ d2xks)
 ;;
 *)
     exit
+;;
 esac
 echo -n "${BOARD}" > "${AIK_DIR}/split_img/boot.img-board"
 
@@ -88,8 +137,6 @@ echo -n "${BOARD}" > "${AIK_DIR}/split_img/boot.img-board"
 echo -e "\nCONFIG_MODEL_${DEVICE^^}=y" >> "${ANDROID_BUILD_TOP}/arch/arm64/configs/${SOC}.config"
 
 # Setting tzdev drvier
-# All Galaxy S10 Series and Korean Note 10 Series use new tzdev drvier, but Global Note 10 Series uses old tzdev drvier
-# So, we need this file setting codes (Scamsung issue)
 rm -rf ${ANDROID_BUILD_TOP}/drivers/misc/tzdev
 cp -ar ${ANDROID_BUILD_TOP}/prebuilts/tzdev/tzdev_${TZDEV} ${ANDROID_BUILD_TOP}/drivers/misc/tzdev
 
@@ -118,7 +165,7 @@ DEFCONFIG="exynos9820-${DEVICE}_defconfig ${SOC}.config"
 if [ "${MODE}" == "ksun" ]; then
     CONFIGS="${DEFCONFIG} kernelsu.config"
 else
-    CONFIGS="${DEFCONFIG}"    
+    CONFIGS="${DEFCONFIG}"
 fi
 
 make ${MAKE_ARGS} ${CONFIGS} || exit 1
