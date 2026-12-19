@@ -10,55 +10,10 @@ export OUT_DIR=${ANDROID_BUILD_TOP}/out
 # Import KernelSU-Next driver
 if [ "${MODE}" == 'ksun' ]; then
     curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash -s rebase
-
-    # KernelSU master targets newer kernels than this Linux 4.14 tree.
-    patch -p1 -d "${ANDROID_BUILD_TOP}" < "${ANDROID_BUILD_TOP}/kernelsu-4.14-compat.patch" || exit 1
-
-    # Kernel 4.14 is arm64; KernelSU master's shared header does not currently
-    # define syscall_fn_t for this architecture.
-    sed -i '/typedef sys_call_ptr_t syscall_fn_t;/a#elif defined(__aarch64__)\
-typedef long (*syscall_fn_t)(const struct pt_regs *);' \
-        "${ANDROID_BUILD_TOP}/drivers/kernelsu/hook/syscall_hook.h"
-
-    # MODULE_IMPORT_NS is only available in kernels 6.13 and newer.
-    # Remove calls and no-op compatibility macros from KernelSU's C sources
-    # and headers before compilation on this 4.14 kernel.
-    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
-        \( -name '*.c' -o -name '*.h' \) -exec \
-        sed -i -E '/^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(/d' {} +
-
-    # linux/pgtable.h is a newer-kernel split header. Kernel 4.14 provides
-    # the page-table declarations through its existing asm/mmu.h headers.
-    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
-        \( -name '*.c' -o -name '*.h' \) -exec \
-        sed -i -E '/^[[:space:]#]*include[[:space:]]*[<"]linux\/pgtable\.h[>"]?[[:space:]]*$/d' {} +
-
-    if grep -R -n -E '^[[:space:]#]*include[[:space:]]*[<"]linux\/pgtable\.h[>"]?' \
-        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
-        echo "ERROR: linux/pgtable.h compatibility patch was incomplete" >&2
-        exit 1
-    fi
-
-    # Linux 4.14 + clang does not accept ratelimited printk macros in these
-    # block scopes. Keep the diagnostics as ordinary printk calls.
-    find -L "${ANDROID_BUILD_TOP}/drivers/kernelsu" -type f \
-        \( -name '*.c' -o -name '*.h' \) -exec \
-        sed -i -e 's/pr_info_ratelimited/pr_info/g' \
-               -e 's/pr_warn_ratelimited/pr_warn/g' {} +
-
-    if grep -R -n -E 'pr_(info|warn)_ratelimited' \
-        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
-        echo "ERROR: KernelSU ratelimited printk compatibility patch was incomplete" >&2
-        exit 1
-    fi
-
-    if grep -R -n -E '^[[:space:]]*MODULE_IMPORT_NS[[:space:]]*\(' \
-        "${ANDROID_BUILD_TOP}/drivers/kernelsu" --include='*.c' --include='*.h'; then
-        echo "ERROR: MODULE_IMPORT_NS compatibility patch was incomplete" >&2
-        exit 1
-    fi
-
 fi
+
+# To integrate the dev branch
+curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh" | bash -s master
 
 # Define specific variables
 case ${DEVICE} in
