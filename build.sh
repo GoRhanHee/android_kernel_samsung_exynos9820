@@ -9,8 +9,11 @@ export OUT_DIR=${ANDROID_BUILD_TOP}/out
 
 # Import KernelSU-Next driver
 if [ "${MODE}" == 'ksun' ]; then
-    curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
+    curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash -s rebase
 fi
+
+# To integrate the dev branch
+curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh" | bash -s master
 
 # Define specific variables
 case ${DEVICE} in
@@ -40,7 +43,7 @@ beyond2lte)
     TZDEV=new
 ;;
 beyond2lteks)
-    BOARD=SRPRI28E007KU
+    BOARD=SRPRI28C007KU
     SOC=exynos9820
     TZDEV=new
 ;;
@@ -50,12 +53,12 @@ beyondx)
     TZDEV=new
 ;;
 beyondxks)
-    BOARD=SRPRK21D006KU
+    BOARD=SRPRK21D014KU
     SOC=exynos9820
     TZDEV=new
 ;;
 d1)
-    BOARD=SRPSD26B009KU
+    BOARD=SRPSD26A012KU
     SOC=exynos9825
     TZDEV=old
 ;;
@@ -81,6 +84,7 @@ d2xks)
 ;;
 *)
     exit
+;;
 esac
 echo -n "${BOARD}" > "${AIK_DIR}/split_img/boot.img-board"
 
@@ -88,8 +92,6 @@ echo -n "${BOARD}" > "${AIK_DIR}/split_img/boot.img-board"
 echo -e "\nCONFIG_MODEL_${DEVICE^^}=y" >> "${ANDROID_BUILD_TOP}/arch/arm64/configs/${SOC}.config"
 
 # Setting tzdev drvier
-# All Galaxy S10 Series and Korean Note 10 Series use new tzdev drvier, but Global Note 10 Series uses old tzdev drvier
-# So, we need this file setting codes (Scamsung issue)
 rm -rf ${ANDROID_BUILD_TOP}/drivers/misc/tzdev
 cp -ar ${ANDROID_BUILD_TOP}/prebuilts/tzdev/tzdev_${TZDEV} ${ANDROID_BUILD_TOP}/drivers/misc/tzdev
 
@@ -118,7 +120,7 @@ DEFCONFIG="exynos9820-${DEVICE}_defconfig ${SOC}.config"
 if [ "${MODE}" == "ksun" ]; then
     CONFIGS="${DEFCONFIG} kernelsu.config"
 else
-    CONFIGS="${DEFCONFIG}"    
+    CONFIGS="${DEFCONFIG}"
 fi
 
 make ${MAKE_ARGS} ${CONFIGS} || exit 1
